@@ -72,23 +72,22 @@ def get_totp(secret: str) -> str:
     return f"{code:06d}"
 
 
-def resolve_proxy(custom_proxy: str = "") -> str:
-    """Resolve proxy like the DSH worker: explicit value then environment/system."""
-    if custom_proxy and str(custom_proxy).strip():
-        return str(custom_proxy).strip()
-    for env_key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            return val
-    # Check if common local proxy ports are listening
-    import socket
-    for port in (7890, 7897, 10809, 10808):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                return f"http://127.0.0.1:{port}"
-        except OSError:
-            continue
-    return ""
+from proxy_config import format_proxy_aware_error, resolve_proxy
+
+
+def _network_error(prefix: str, exc: BaseException, proxy_url: str = "") -> dict:
+    """Build a login network-error dict.
+
+    When a proxy was configured and the failure is a transport-level
+    proxy/connection error, the error is an explicit ``proxy_failure``
+    naming the (masked) proxy — never a silent direct-connection retry
+    and never a raw message that could echo proxy credentials.
+    """
+    message, code = format_proxy_aware_error(exc, proxy_url)
+    if code == "proxy_failure":
+        return {"ok": False, "error": "proxy_failure", "detail": message}
+    return {"ok": False, "error": f"{prefix}: {message}"}
+
 
 
 def login_with_password_and_totp(email: str, password: str, totp_secret: str = "", proxy: str = "") -> dict:
@@ -141,7 +140,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
     try:
         resp = session.get(authorize_url, headers={"user-agent": user_agent}, allow_redirects=True, timeout=30)
     except Exception as e:
-        return {"ok": False, "error": f"authorize_network_error: {str(e)}"}
+        return _network_error("authorize_network_error", e, proxy_url)
 
     if resp.status_code not in (200, 302):
         return {"ok": False, "error": f"authorize_failed_{resp.status_code}"}
@@ -180,7 +179,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
             timeout=30,
         )
     except Exception as e:
-        return {"ok": False, "error": f"password_verify_network_error: {str(e)}"}
+        return _network_error("password_verify_network_error", e, proxy_url)
 
     if login_resp.status_code != 200:
         return {"ok": False, "error": f"password_verify_failed_{login_resp.status_code}", "detail": login_resp.text}
@@ -240,7 +239,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
                     timeout=30,
                 )
             except Exception as e:
-                return {"ok": False, "error": f"mfa_verify_network_error: {str(e)}"}
+                return _network_error("mfa_verify_network_error", e, proxy_url)
 
             if mfa_resp.status_code != 200:
                 return {"ok": False, "error": f"mfa_verify_failed_{mfa_resp.status_code}", "detail": mfa_resp.text}
@@ -290,7 +289,7 @@ def login_with_password_and_totp(email: str, password: str, totp_secret: str = "
             timeout=60,
         )
     except Exception as e:
-        return {"ok": False, "error": f"token_exchange_network_error: {str(e)}"}
+        return _network_error("token_exchange_network_error", e, proxy_url)
 
     if token_resp.status_code != 200:
         return {"ok": False, "error": f"token_exchange_failed_{token_resp.status_code}", "detail": token_resp.text}

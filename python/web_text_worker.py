@@ -33,6 +33,7 @@ from image_worker import (
     _sanitize_error_text,
     _sanitize_output_text,
 )
+from proxy_config import format_proxy_aware_error, resolve_proxy
 
 MAX_STDIN_BYTES = 16 * 1024 * 1024
 DEFAULT_WEB_TEXT_MODEL = "gpt-5.6-luna"
@@ -597,7 +598,7 @@ def _emit_ndjson(event: Dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
-def _error_response_dict(exc: Exception) -> Dict[str, Any]:
+def _error_response_dict(exc: Exception, proxy_url: str = "") -> Dict[str, Any]:
     if isinstance(exc, UpstreamHTTPError):
         body_text = _sanitize_error_text(str(exc.body))
         msg = body_text or _sanitize_error_text(str(exc)) or f"Upstream HTTP {exc.status_code}"
@@ -634,6 +635,21 @@ def _error_response_dict(exc: Exception) -> Dict[str, Any]:
         }
     msg = _sanitize_error_text(str(exc)) or exc.__class__.__name__
     token_invalid = _is_token_invalid_text(msg)
+    # A configured proxy that fails must fail loudly (error_code
+    # "proxy_failure", masked proxy named in the message) — never a silent
+    # direct-connection retry, and never raw proxy credentials.
+    text, code = format_proxy_aware_error(exc, proxy_url)
+    if code == "proxy_failure":
+        msg = _sanitize_error_text(text, keep_urls=True)
+        return {
+            "ok": False,
+            "type": "error",
+            "http_status": 502,
+            "error_code": "proxy_failure",
+            "error": msg,
+            "token_invalid": False,
+            "retry_after": None,
+        }
     return {
         "ok": False,
         "type": "error",
@@ -651,6 +667,9 @@ def handle_text_payload(
     session: Any = None,
     on_delta: Optional[Callable[[str, str], None]] = None,
 ) -> Dict[str, Any]:
+    # Resolved before the try-block so the error path below can always
+    # name the proxy that was configured (if any).
+    proxy = str(data.get("proxy") or "").strip() if isinstance(data, dict) else ""
     try:
         if not isinstance(data, dict):
             raise ImageWorkerError("Payload must be a JSON object", http_status=400, error_code="invalid_request")
@@ -661,7 +680,6 @@ def handle_text_payload(
                 http_status=401,
                 error_code="missing_token",
             )
-        proxy = str(data.get("proxy") or "").strip()
         model = str(data.get("model") or DEFAULT_WEB_TEXT_MODEL).strip()
         effort = str(data.get("thinking_effort") or "").strip()
         tz_offset = int(data.get("timezone_offset_min") or -480)
@@ -686,7 +704,7 @@ def handle_text_payload(
             )
             return result
     except Exception as exc:
-        return _error_response_dict(exc)
+        return _error_response_dict(exc, proxy_url=resolve_proxy(proxy))
 
 
 def main() -> None:

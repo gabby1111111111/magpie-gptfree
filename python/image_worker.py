@@ -251,29 +251,19 @@ class ConversationState:
     turn_use_case: str = ""
 
 
-def resolve_proxy(custom_proxy: str = "") -> str:
-    if custom_proxy and str(custom_proxy).strip():
-        return str(custom_proxy).strip()
-    for env_key in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            return val
-    for port in (7890, 7897, 10809, 10808):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.15):
-                return f"http://127.0.0.1:{port}"
-        except OSError:
-            continue
-    return ""
+from proxy_config import format_proxy_aware_error, resolve_proxy
 
 
-def _sanitize_error_text(text: str, limit: int = 300) -> str:
+def _sanitize_error_text(text: str, limit: int = 300, keep_urls: bool = False) -> str:
     s = str(text or "").strip()
     if not s:
         return "Image generation failed"
     s = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?", "[redacted-token]", s)
     s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[redacted-email]", s)
-    s = re.sub(r"https?://[^\s\"'<>]+", "[url]", s)
+    if not keep_urls:
+        # Proxy URLs are masked by mask_proxy_url() before they reach here;
+        # keep_urls=True preserves the masked host:port for diagnosis.
+        s = re.sub(r"https?://[^\s\"'<>]+", "[url]", s)
     s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
@@ -2225,11 +2215,16 @@ def handle_payload(data: Any, *, session: Any = None) -> Dict[str, Any]:
                 "error_code": "unauthorized",
                 "error": "Access token invalidated",
             }
+        # A configured proxy that fails must fail loudly (error_code
+        # "proxy_failure", masked proxy named in the message) — never a
+        # silent direct-connection retry, and never raw proxy credentials.
+        proxy_url = resolve_proxy(str(data.get("proxy") or ""))
+        text, code = format_proxy_aware_error(exc, proxy_url)
         return {
             "ok": False,
             "http_status": 502,
-            "error_code": "image_worker_error",
-            "error": _sanitize_error_text(msg),
+            "error_code": code or "image_worker_error",
+            "error": _sanitize_error_text(text, keep_urls=True),
         }
 
 

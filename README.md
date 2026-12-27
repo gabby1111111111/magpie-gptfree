@@ -106,6 +106,8 @@ https://github.com/yang0/magpie-gptfree
 
 > [!TIP]
 > 如果导入成功但额度一直显示"查询失败"，通常是登录和额度查询走的是两个不同域名，网络通路不一致。在页面顶部填好一个能正常访问 ChatGPT 的 HTTP(S) 代理，再点「刷新全部额度」即可。
+>
+> 代理说明：登录、OAuth 续期、文本、生图、额度查询都走同一份代理配置。插件会依次读取显式传入的代理、`HTTPS_PROXY` / `HTTP_PROXY`（含小写），再读 Magpie 宿主提供的 `MAGPIE_HTTPS_PROXY` / `MAGPIE_HTTP_PROXY`——在 Magpie 里运行时续期也会走代理，不会偷偷直连。代理支持标准 HTTP(S) 认证（`http://user:pass@host:port`），账号密码只留在内存里，日志和报错里一律打码显示。代理配好但连不上时，插件会明确报"代理连接失败"，不会静默改走直连；只有完全没配代理时才直连。
 
 ---
 

@@ -93,8 +93,27 @@ test("validates optional http(s) proxy URLs safely", () => {
   assert.deepEqual(validateProxyUrl(""), { ok: true, proxy: "" });
   assert.deepEqual(validateProxyUrl("  http://127.0.0.1:7890 "), { ok: true, proxy: "http://127.0.0.1:7890" });
   assert.ok(validateProxyUrl("socks5://127.0.0.1:1080").error);
-  assert.ok(validateProxyUrl("http://user:pass@127.0.0.1:7890").error);
   assert.ok(validateProxyUrl("not-a-url").error);
+});
+
+test("validates standard authenticated http(s) proxy URLs", () => {
+  // Standard HTTP(S) proxy auth is supported; credentials must never be
+  // logged — callers mask them with maskProxyUrl() first.
+  assert.deepEqual(
+    validateProxyUrl("http://user:pass@127.0.0.1:7890"),
+    { ok: true, proxy: "http://user:pass@127.0.0.1:7890" },
+  );
+  assert.deepEqual(
+    validateProxyUrl("https://user:p%40ss@proxy.example.com:8080"),
+    { ok: true, proxy: "https://user:p%40ss@proxy.example.com:8080" },
+  );
+  assert.deepEqual(
+    validateProxyUrl("http://user@127.0.0.1:7890"),
+    { ok: true, proxy: "http://user@127.0.0.1:7890" },
+  );
+  assert.ok(validateProxyUrl("http://us er:pass@127.0.0.1:7890").error);
+  assert.ok(validateProxyUrl("http://user:pa%zz@127.0.0.1:7890").error);
+  assert.ok(validateProxyUrl(`http://${"a".repeat(600)}`).error);
 });
 
 test("supports two fields as legacy input but never mistakes a link for TOTP", () => {

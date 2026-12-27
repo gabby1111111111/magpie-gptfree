@@ -144,7 +144,15 @@ test("GUI rejects strict validation errors unless skipInvalid is opted in and va
     assert.equal(preview.status, 200);
     assert.equal(preview.json.errors.length, 1);
     assert.equal((await h.api("start", { mode: "pool", consent: true })).status, 422);
-    assert.equal((await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "http://u:p@127.0.0.1:7890" })).status, 400);
+    // Standard authenticated proxies are accepted (credentials are never
+    // logged; see lib/proxy-config.mjs), while non-http(s) schemes still 400.
+    const authed = await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "http://u:p@127.0.0.1:7890" });
+    assert.equal(authed.status, 202);
+    assert.equal(seenArgs.proxy, "http://u:p@127.0.0.1:7890");
+    // A successful start consumes the draft, so refresh the preview before
+    // asserting that a non-http(s) proxy is still rejected with 400.
+    await h.api("preview", { text: txt });
+    assert.equal((await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "socks5://127.0.0.1:1080" })).status, 400);
     const skipped = await h.api("start", { mode: "pool", consent: true, skipInvalid: true, proxy: "http://127.0.0.1:7890" });
     assert.equal(skipped.status, 202);
     for (let i = 0; i < 20; i++) {
